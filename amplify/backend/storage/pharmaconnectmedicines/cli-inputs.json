@@ -1,0 +1,14 @@
+{
+  "resourceName": "pharmaconnectmedicines",
+  "policyUUID": "32ec0369",
+  "bucketName": "pharmaconnect5ab047d7e0c84d02b4b7acef21be4cf2",
+  "storageAccess": "auth",
+  "guestAccess": [],
+  "authAccess": [
+    "CREATE_AND_UPDATE",
+    "READ",
+    "DELETE"
+  ],
+  "triggerFunction": "NONE",
+  "groupAccess": {}
+}

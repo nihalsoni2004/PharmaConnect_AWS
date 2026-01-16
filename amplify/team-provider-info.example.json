@@ -1,0 +1,26 @@
+{
+  "dev": {
+    "awscloudformation": {
+      "AuthRoleName": "your-auth-role-name",
+      "UnauthRoleArn": "arn:aws:iam::YOUR-ACCOUNT-ID:role/your-unauth-role",
+      "AuthRoleArn": "arn:aws:iam::YOUR-ACCOUNT-ID:role/your-auth-role",
+      "Region": "your-region",
+      "DeploymentBucketName": "your-deployment-bucket",
+      "UnauthRoleName": "your-unauth-role-name",
+      "StackName": "your-stack-name",
+      "StackId": "arn:aws:cloudformation:your-region:YOUR-ACCOUNT-ID:stack/your-stack-name/stack-id",
+      "AmplifyAppId": "your-amplify-app-id"
+    },
+    "categories": {
+      "auth": {
+        "pharmaconnectfb90329f": {}
+      },
+      "api": {
+        "pharmaconnect": {}
+      },
+      "storage": {
+        "pharmaconnectmedicines": {}
+      }
+    }
+  }
+}

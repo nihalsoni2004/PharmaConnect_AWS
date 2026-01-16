@@ -1,0 +1,141 @@
+# Agency User Type
+type Agency @model @auth(rules: [
+  { allow: private, operations: [create, read, update] },
+  { allow: owner, operations: [read, update, delete] }
+]) {
+  id: ID!
+  agencyName: String!
+  ownerName: String!
+  email: AWSEmail!
+  phone: AWSPhone!
+  address: String!
+  city: String!
+  state: String!
+  pincode: String!
+  gst: String!
+  drugLicense: String!
+  licenseValidity: AWSDate!
+  userType: String! @default(value: "agency")
+  medicines: [Medicine] @hasMany(indexName: "byAgency", fields: ["id"])
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+# Retail Shop Type
+type Shop @model @auth(rules: [
+  { allow: private, operations: [create] },
+  { allow: owner },
+  { allow: public, operations: [read] }
+]) {
+  id: ID!
+  shopName: String!
+  ownerName: String!
+  email: AWSEmail!
+  phone: AWSPhone!
+  address: String!
+  city: String!
+  state: String!
+  pincode: String!
+  gst: String
+  drugLicense: String!
+  licenseValidity: AWSDate!
+  userType: String! @default(value: "shop")
+  orders: [Order] @hasMany(indexName: "byShop", fields: ["id"])
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+
+# CORRECTED Medicine Model
+type Medicine @model @auth(rules: [
+  { allow: owner },
+  { allow: private, operations: [read, update] }
+]) {
+  id: ID!
+  agencyId: ID! @index(name: "byAgency", sortKeyFields: ["createdAt"])
+  medicineName: String!
+  brandName: String!
+  packSize: String!      # Main pack size for the product
+  description: String
+  imageUrl: String
+  mrp: Float!
+  sellingPrice: Float!
+  quantity: Int!
+  moq: Int!
+  expiryDate: AWSDate!
+  variants: [Variant]    # List of variant pack sizes
+  agency: Agency @belongsTo(fields: ["agencyId"])
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+# CORRECTED Embedded Variant Type (No @model directive)
+type Variant {
+  packSize: String!      # e.g., "Strip of 15", "Bottle of 200ml"
+  mrp: Float!
+  sellingPrice: Float!
+}
+
+# Order Data (for future use)
+type Order @model @auth(rules: [
+  { allow: owner },
+  { allow: private, operations: [read, update] }
+]) {
+  id: ID!
+  shopId: ID! @index(name: "byShop", sortKeyFields: ["createdAt"])
+  agencyId: ID! @index(name: "byAgency", sortKeyFields: ["createdAt"], queryField: "ordersByAgencyId")
+  agencyName: String!
+  shopName: String!
+  buyerName: String!
+  buyerPhone: String
+  buyerAddress: String
+  items: [OrderItem]!
+  totalAmount: Float!
+  status: OrderStatus!
+  orderDate: AWSDateTime!
+  shop: Shop @belongsTo(fields: ["shopId"])
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+# Order Item as nested type
+type OrderItem {
+  medicineId: ID!
+  medicineName: String!
+  brandName: String!
+  variant: String
+  quantity: Int!
+  price: Float!
+}
+
+# Order Status Enum
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  SHIPPED
+  DELIVERED
+  COMPLETED
+  CANCELLED
+}
+
+# Cart for storing retailer's cart items (persisted)
+type Cart @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  shopId: ID! @index(name: "byShopCart", queryField: "cartByShopId")
+  items: [CartItem]!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+# Cart Item as nested type
+type CartItem {
+  medicineId: ID!
+  medicineName: String!
+  brandName: String!
+  variant: String
+  quantity: Int!
+  price: Float!
+  agencyId: ID!
+  agencyName: String!
+  imageUrl: String
+}
