@@ -12,6 +12,16 @@ dist
 dist-ssr
 *.local
 
+# Screenshots and images (use public/ for project assets)
+*.png
+*.jpg
+*.jpeg
+*.gif
+!public/**/*.png
+!public/**/*.jpg
+!public/**/*.jpeg
+!public/**/*.gif
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
