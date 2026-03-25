@@ -30,14 +30,28 @@ export default function AgencyLogin() {
       const result = await authService.signIn(formData.email, formData.password);
       
       if (result.success) {
-        if (result.userType !== 'agency') {
-          throw new Error('Invalid account type. Please use agency login.');
-        }
-
+        // First check if user has an agency profile (even if they're also superadmin)
         const agencyProfile = await authService.getAgencyProfile(formData.email);
         
         if (!agencyProfile) {
-          throw new Error('Agency profile not found');
+          // No agency profile - check the userType to give appropriate error
+          if (result.userType === 'shop') {
+            throw new Error('This account is registered as a shop. Please use shop login.');
+          } else if (result.userType === 'superadmin') {
+            throw new Error('This is an admin account. Please use admin login.');
+          }
+          throw new Error('Agency profile not found. Please register as an agency first.');
+        }
+
+        // Check verification status via API
+        const verificationStatus = await authService.checkVerificationStatus('agency', formData.email);
+        if (verificationStatus === 'pending') {
+          await authService.signOut();
+          throw new Error('Your account is pending verification. Please wait for admin approval.');
+        }
+        if (verificationStatus === 'rejected') {
+          await authService.signOut();
+          throw new Error('Your account has been rejected. Please contact support.');
         }
 
         // Store agency profile in local storage or context if needed
@@ -50,7 +64,11 @@ export default function AgencyLogin() {
 
         navigate("/agency/dashboard");
       } else {
-        throw new Error('Invalid credentials');
+        // Check if signIn returned a specific message (verification status)
+        if (result.message) {
+          throw new Error(result.message);
+        }
+        throw new Error('Invalid account. Please check your credentials or register first.');
       }
     } catch (error: any) {
       toast({

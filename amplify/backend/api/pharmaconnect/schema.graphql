@@ -1,7 +1,8 @@
 # Agency User Type
 type Agency @model @auth(rules: [
   { allow: private, operations: [create, read, update] },
-  { allow: owner, operations: [read, update, delete] }
+  { allow: owner, operations: [read, update, delete] },
+  { allow: public, operations: [read] }
 ]) {
   id: ID!
   agencyName: String!
@@ -15,6 +16,12 @@ type Agency @model @auth(rules: [
   gst: String!
   drugLicense: String!
   licenseValidity: AWSDate!
+  drugLicenseUrl: String
+  pharmacistCertificateUrl: String
+  panCardUrl: String
+  verificationStatus: String @default(value: "pending")
+  verifiedAt: AWSDateTime
+  verifiedBy: String
   userType: String! @default(value: "agency")
   medicines: [Medicine] @hasMany(indexName: "byAgency", fields: ["id"])
   createdAt: AWSDateTime!
@@ -23,7 +30,7 @@ type Agency @model @auth(rules: [
 
 # Retail Shop Type
 type Shop @model @auth(rules: [
-  { allow: private, operations: [create] },
+  { allow: private, operations: [create, read, update] },
   { allow: owner },
   { allow: public, operations: [read] }
 ]) {
@@ -39,6 +46,12 @@ type Shop @model @auth(rules: [
   gst: String
   drugLicense: String!
   licenseValidity: AWSDate!
+  drugLicenseUrl: String
+  pharmacistCertificateUrl: String
+  panCardUrl: String
+  verificationStatus: String @default(value: "pending")
+  verifiedAt: AWSDateTime
+  verifiedBy: String
   userType: String! @default(value: "shop")
   orders: [Order] @hasMany(indexName: "byShop", fields: ["id"])
   createdAt: AWSDateTime!
@@ -138,4 +151,16 @@ type CartItem {
   agencyId: ID!
   agencyName: String!
   imageUrl: String
+}
+
+# Super Admin Type
+type SuperAdmin @model @auth(rules: [
+  { allow: private, operations: [create, read, update, delete] }
+]) {
+  id: ID!
+  email: AWSEmail!
+  name: String!
+  role: String! @default(value: "superadmin")
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
 }

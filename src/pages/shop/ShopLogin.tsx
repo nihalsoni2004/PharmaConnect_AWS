@@ -35,19 +35,31 @@ export default function ShopLogin() {
         throw new Error("Invalid credentials");
       }
 
-      console.log("User type from sign in:", result.userType);
-      if (result.userType !== "shop") {
-        await authService.signOut();
-        throw new Error("Invalid account type. Please use retail shop login.");
-      }
-
+      // First check if user has a shop profile (even if they're also superadmin)
       console.log("Getting shop profile for:", formData.email);
       const shopProfile = await authService.getShopProfile(formData.email);
       console.log("Shop profile result:", shopProfile);
 
       if (!shopProfile) {
+        // No shop profile - check the userType to give appropriate error
+        if (result.userType === 'agency') {
+          throw new Error('This account is registered as an agency. Please use agency login.');
+        } else if (result.userType === 'superadmin') {
+          throw new Error('This is an admin account. Please use admin login.');
+        }
         await authService.signOut();
-        throw new Error("Shop profile not found");
+        throw new Error("Shop profile not found. Please register as a shop first.");
+      }
+
+      // Check verification status via API
+      const verificationStatus = await authService.checkVerificationStatus('shop', formData.email);
+      if (verificationStatus === 'pending') {
+        await authService.signOut();
+        throw new Error('Your account is pending verification. Please wait for admin approval.');
+      }
+      if (verificationStatus === 'rejected') {
+        await authService.signOut();
+        throw new Error('Your account has been rejected. Please contact support.');
       }
 
       localStorage.setItem("shopProfile", JSON.stringify(shopProfile));

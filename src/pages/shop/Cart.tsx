@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
@@ -9,11 +10,18 @@ import { useCart } from '@/contexts/CartContext';
 const Cart = () => {
   const navigate = useNavigate();
   const { cartItems, removeFromCart, updateQuantity, cartTotal, itemsByAgency, isLoading, placeOrders } = useCart();
+  const [isProcessing, setIsProcessing] = React.useState(false);
 
   const handlePlaceOrder = async () => {
-    const success = await placeOrders();
-    if (success) {
-      navigate('/shop/orders');
+    if (isProcessing) return; // Prevent double-click
+    setIsProcessing(true);
+    try {
+      const success = await placeOrders();
+      if (success) {
+        navigate('/shop/orders');
+      }
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -171,8 +179,8 @@ const Cart = () => {
                       <p className="text-xs text-gray-500 mt-1">{itemsByAgency.length} separate order{itemsByAgency.length > 1 ? 's' : ''} will be placed</p>
                     </div>
                   </div>
-                  <Button onClick={handlePlaceOrder} className="w-full mt-5 bg-teal-600 hover:bg-teal-700" size="lg" disabled={isLoading || cartItems.length === 0}>
-                    {isLoading ? (<><Loader2 className="w-4 h-4 mr-2 animate-spin" />Placing Orders...</>) : (`Place ${itemsByAgency.length} Order${itemsByAgency.length > 1 ? 's' : ''}`)}
+                  <Button onClick={handlePlaceOrder} className="w-full mt-5 bg-teal-600 hover:bg-teal-700" size="lg" disabled={isLoading || isProcessing || cartItems.length === 0}>
+                    {isLoading || isProcessing ? (<><Loader2 className="w-4 h-4 mr-2 animate-spin" />Processing Payment...</>) : (`Pay & Place ${itemsByAgency.length} Order${itemsByAgency.length > 1 ? 's' : ''}`)}
                   </Button>
                   <Button variant="outline" className="w-full mt-2" onClick={() => navigate('/shop/dashboard')}>Continue Shopping</Button>
                 </CardContent>

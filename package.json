@@ -12,6 +12,12 @@
   },
   "dependencies": {
     "@aws-amplify/ui-react": "^6.13.1",
+    "@aws-sdk/client-bedrock-runtime": "^3.971.0",
+    "@aws-sdk/client-dynamodb": "^3.972.0",
+    "@aws-sdk/client-lex-runtime-v2": "^3.971.0",
+    "@aws-sdk/credential-providers": "^3.679.0",
+    "@aws-sdk/lib-dynamodb": "^3.972.0",
+    "@google/generative-ai": "^0.9.0",
     "@hookform/resolvers": "^3.10.0",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-alert-dialog": "^1.1.14",

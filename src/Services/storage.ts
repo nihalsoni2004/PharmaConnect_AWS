@@ -1,4 +1,4 @@
-import { getUrl, remove } from 'aws-amplify/storage';
+import { getUrl, remove, uploadData } from 'aws-amplify/storage';
 
 // Resolve a downloadable URL for a public (guest) object key
 export async function getPublicUrl(key: string): Promise<string> {
@@ -18,4 +18,28 @@ export async function getPublicUrl(key: string): Promise<string> {
 // Delete a public (guest) object by key
 export async function deletePublicFile(key: string): Promise<void> {
   await remove({ key, options: { accessLevel: 'guest' } });
+}
+
+// Upload PDF document to S3
+export async function uploadDocument(file: File, folder: string = 'documents'): Promise<string> {
+  try {
+    const timestamp = Date.now();
+    const randomStr = Math.random().toString(36).substring(7);
+    const fileName = `${timestamp}-${randomStr}-${file.name}`;
+    const key = `${folder}/${fileName}`;
+
+    const result = await uploadData({
+      key,
+      data: file,
+      options: {
+        accessLevel: 'guest',
+        contentType: file.type || 'application/pdf'
+      }
+    }).result;
+
+    return result.key;
+  } catch (error) {
+    console.error('Error uploading document:', error);
+    throw new Error('Failed to upload document');
+  }
 }

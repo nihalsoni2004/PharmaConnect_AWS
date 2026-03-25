@@ -1,0 +1,15 @@
+### Terminal 1 - Start RDS API Server
+```powershell
+cd "F:\Cloud computing\pharma-connect-vue-main\lambda"
+node server.js
+```
+Server runs on: `http://localhost:3001`
+
+### Terminal 2 - Start Vite Dev Server
+```powershell
+cd "F:\Cloud computing\pharma-connect-vue-main"
+npm run dev
+```
+App runs on: `http://localhost:8080`
+
+http://localhost:8080/admin/login

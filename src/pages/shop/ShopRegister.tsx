@@ -6,6 +6,8 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { authService } from "@/Services/amplifyService";
+import { uploadDocument } from "@/Services/storage";
+import { FileUp, Loader2 } from "lucide-react";
 
 export default function ShopRegister() {
   const navigate = useNavigate();
@@ -14,6 +16,7 @@ export default function ShopRegister() {
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [confirmationCode, setConfirmationCode] = useState("");
   const [email, setEmail] = useState("");
+  const [uploading, setUploading] = useState(false);
 
   const [formData, setFormData] = useState({
     shopName: "",
@@ -31,8 +34,47 @@ export default function ShopRegister() {
     licenseValidity: "",
   });
 
+  const [documentFiles, setDocumentFiles] = useState<{
+    drugLicense: File | null;
+    pharmacistCertificate: File | null;
+    panCard: File | null;
+  }>({
+    drugLicense: null,
+    pharmacistCertificate: null,
+    panCard: null,
+  });
+
+  const [documentUrls, setDocumentUrls] = useState({
+    drugLicenseUrl: "",
+    pharmacistCertificateUrl: "",
+    panCardUrl: "",
+  });
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, docType: string) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      if (file.type !== "application/pdf") {
+        toast({
+          variant: "destructive",
+          title: "Invalid File",
+          description: "Please upload only PDF files",
+        });
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        toast({
+          variant: "destructive",
+          title: "File Too Large",
+          description: "File size should not exceed 5MB",
+        });
+        return;
+      }
+      setDocumentFiles({ ...documentFiles, [docType]: file });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -56,9 +98,53 @@ export default function ShopRegister() {
       return;
     }
 
+    // Validate required fields
+    const requiredFields = [
+      formData.shopName,
+      formData.ownerName,
+      formData.email,
+      formData.phone,
+      formData.address,
+      formData.city,
+      formData.state,
+      formData.pincode,
+      formData.drugLicense,
+      formData.licenseValidity,
+    ];
+    if (requiredFields.some((f) => !f || `${f}`.trim() === "")) {
+      toast({
+        variant: "destructive",
+        title: "Missing Information",
+        description: "Please fill all required fields before submitting",
+      });
+      return;
+    }
+
+    // Basic phone validation
+    const phoneDigits = formData.phone.replace(/\D/g, "");
+    if (phoneDigits.length < 7 || phoneDigits.length > 15) {
+      toast({
+        variant: "destructive",
+        title: "Invalid Phone",
+        description: "Enter a valid phone number",
+      });
+      return;
+    }
+
+    if (!documentFiles.drugLicense || !documentFiles.pharmacistCertificate || !documentFiles.panCard) {
+      toast({
+        variant: "destructive",
+        title: "Missing Documents",
+        description: "Please upload all required documents (Drug License, Pharmacist Certificate, PAN Card)",
+      });
+      return;
+    }
+
     setLoading(true);
 
     try {
+      // Step 1: Register user (sign up only, no document upload yet)
+      console.log('Step 1: Registering user...');
       const result = await authService.registerShop({
         email: formData.email,
         password: formData.password,
@@ -72,6 +158,9 @@ export default function ShopRegister() {
         gst: formData.gst,
         drugLicense: formData.drugLicense,
         licenseValidity: formData.licenseValidity,
+        drugLicenseUrl: '',
+        pharmacistCertificateUrl: '',
+        panCardUrl: '',
       });
 
       if (result.needsConfirmation) {
@@ -90,20 +179,45 @@ export default function ShopRegister() {
       });
     } finally {
       setLoading(false);
+      setUploading(false);
     }
   };
 
   const handleConfirmSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setUploading(true);
     try {
+      console.log('Step 1: Confirming sign up for:', email);
       await authService.confirmSignUp(email, confirmationCode);
+      console.log('✅ Step 1 complete: User confirmed');
 
+      console.log('Step 2: Signing in user:', formData.email);
+      // Sign in the user after confirmation to get authenticated session
+      const signInResult = await authService.signIn(formData.email, formData.password);
+      console.log('✅ Step 2 complete: User signed in', signInResult);
+
+      console.log('Step 3: Uploading documents...');
+      toast({
+        title: "Uploading Documents",
+        description: "Please wait while we upload your documents...",
+      });
+
+      const [drugLicenseUrl, pharmacistCertificateUrl, panCardUrl] = await Promise.all([
+        uploadDocument(documentFiles.drugLicense, "shop-documents"),
+        uploadDocument(documentFiles.pharmacistCertificate, "shop-documents"),
+        uploadDocument(documentFiles.panCard, "shop-documents"),
+      ]);
+      console.log('✅ Step 3 complete: Documents uploaded');
+
+      setUploading(false);
+
+      console.log('Step 4: Creating shop profile with document URLs');
       await authService.createShopProfile({
         shopName: formData.shopName,
         ownerName: formData.ownerName,
         email: formData.email,
-        password: formData.password, // fallback if session missing
+        password: formData.password,
         phone: formData.phone,
         address: formData.address,
         city: formData.city,
@@ -112,15 +226,42 @@ export default function ShopRegister() {
         gst: formData.gst,
         drugLicense: formData.drugLicense,
         licenseValidity: formData.licenseValidity,
+        drugLicenseUrl,
+        pharmacistCertificateUrl,
+        panCardUrl,
       });
+      console.log('✅ Step 4 complete: Shop profile created');
 
-      toast({ title: "Success!", description: "Your account has been created successfully" });
+      toast({ 
+        title: "Success!", 
+        description: "Your account has been created and is pending verification by admin. You'll be able to login once approved." 
+      });
       await authService.signOut();
       navigate("/shop/login");
     } catch (error: any) {
-      toast({ variant: "destructive", title: "Error", description: error.message || "Failed to complete registration" });
+      console.error('❌ Verification or profile creation failed:', error);
+      console.error('Error details:', {
+        name: error.name,
+        message: error.message,
+        errors: error.errors,
+        stack: error.stack
+      });
+      
+      // Extract more detailed error message from GraphQL errors
+      let errorMessage = error.message || "Failed to complete registration";
+      
+      if (error.errors && Array.isArray(error.errors) && error.errors.length > 0) {
+        errorMessage = error.errors[0].message || errorMessage;
+      }
+      
+      toast({ 
+        variant: "destructive", 
+        title: "Error", 
+        description: errorMessage
+      });
     } finally {
       setLoading(false);
+      setUploading(false);
     }
   };
 
@@ -312,8 +453,78 @@ export default function ShopRegister() {
               />
             </div>
 
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Registering..." : "Register Shop"}
+            {/* Document Upload Section */}
+            <div className="border-t pt-4 mt-4">
+              <h3 className="text-lg font-semibold mb-4">Upload Documents (PDF only, max 5MB each)</h3>
+              
+              <div className="space-y-4">
+                <div>
+                  <Label htmlFor="drugLicenseFile" className="flex items-center gap-2">
+                    <FileUp className="w-4 h-4" />
+                    Drug License Certificate * (PDF)
+                  </Label>
+                  <Input
+                    id="drugLicenseFile"
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => handleFileChange(e, "drugLicense")}
+                    required
+                    className="mt-1"
+                  />
+                  {documentFiles.drugLicense && (
+                    <p className="text-sm text-green-600 mt-1">✓ {documentFiles.drugLicense.name}</p>
+                  )}
+                </div>
+
+                <div>
+                  <Label htmlFor="pharmacistCertificateFile" className="flex items-center gap-2">
+                    <FileUp className="w-4 h-4" />
+                    Pharmacist Certificate * (PDF)
+                  </Label>
+                  <Input
+                    id="pharmacistCertificateFile"
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => handleFileChange(e, "pharmacistCertificate")}
+                    required
+                    className="mt-1"
+                  />
+                  {documentFiles.pharmacistCertificate && (
+                    <p className="text-sm text-green-600 mt-1">✓ {documentFiles.pharmacistCertificate.name}</p>
+                  )}
+                </div>
+
+                <div>
+                  <Label htmlFor="panCardFile" className="flex items-center gap-2">
+                    <FileUp className="w-4 h-4" />
+                    PAN Card * (PDF)
+                  </Label>
+                  <Input
+                    id="panCardFile"
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => handleFileChange(e, "panCard")}
+                    required
+                    className="mt-1"
+                  />
+                  {documentFiles.panCard && (
+                    <p className="text-sm text-green-600 mt-1">✓ {documentFiles.panCard.name}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <Button type="submit" className="w-full" disabled={loading || uploading}>
+              {uploading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Uploading Documents...
+                </>
+              ) : loading ? (
+                "Registering..."
+              ) : (
+                "Register Shop"
+              )}
             </Button>
 
             <div className="text-center text-sm">

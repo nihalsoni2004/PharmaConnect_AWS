@@ -9,9 +9,46 @@
 
 const http = require('http');
 const mysql = require('mysql2/promise');
+const crypto = require('crypto');
+const Razorpay = require('razorpay');
+const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
+const { DynamoDBDocumentClient, GetCommand, UpdateCommand, ScanCommand, DeleteCommand } = require("@aws-sdk/lib-dynamodb");
 require('dotenv').config({ path: '../.env.local' });
 
 const PORT = 3001;
+
+// DynamoDB configuration
+const dynamoConfig = {
+  region: process.env.AWS_REGION || "ap-south-1"
+};
+
+// Add credentials if provided in environment variables
+if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
+  dynamoConfig.credentials = {
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY
+  };
+}
+
+const dynamoClient = new DynamoDBClient(dynamoConfig);
+const docClient = DynamoDBDocumentClient.from(dynamoClient);
+
+const AGENCY_TABLE = "Agency-rg4fm5n5rzfu7dislaivprahui-dev";
+const SHOP_TABLE = "Shop-rg4fm5n5rzfu7dislaivprahui-dev";
+
+// Razorpay configuration
+const razorpayClient = (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
+  ? new Razorpay({
+      key_id: process.env.RAZORPAY_KEY_ID,
+      key_secret: process.env.RAZORPAY_KEY_SECRET
+    })
+  : null;
+
+function ensureRazorpayConfigured() {
+  if (!razorpayClient) {
+    throw new Error('Razorpay is not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.');
+  }
+}
 
 // Database configuration
 const dbConfig = {
@@ -196,6 +233,17 @@ async function clearCart(shopId) {
   }
 }
 
+async function getCartTotal(shopId) {
+  const cart = await getCart(shopId);
+  const items = cart.items || [];
+  const total = items.reduce((sum, item) => {
+    const price = parseFloat(String(item.price || 0));
+    const quantity = parseInt(String(item.quantity || 0), 10);
+    return sum + (price * quantity);
+  }, 0);
+  return { cart, total };
+}
+
 // ==================== ORDER OPERATIONS ====================
 
 async function createOrdersFromCart(shopId, shopName, buyerName, buyerPhone, buyerAddress) {
@@ -350,7 +398,10 @@ function sendJSON(res, statusCode, data) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const { method, url } = req;
+  const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
+  const url = parsedUrl.pathname;
+  const method = req.method;
+  const query = Object.fromEntries(parsedUrl.searchParams);
   
   // Handle CORS
   if (method === 'OPTIONS') {
@@ -419,6 +470,278 @@ const server = http.createServer(async (req, res) => {
       const result = await getAllOrders();
       return sendJSON(res, 200, result);
     }
+
+    // Razorpay payment routes
+    if (url === '/api/payments/razorpay/order' && method === 'POST') {
+      try {
+        ensureRazorpayConfigured();
+        if (!body.shop_id) {
+          return sendJSON(res, 400, { error: 'shop_id is required' });
+        }
+
+        const { total } = await getCartTotal(body.shop_id);
+        if (!total || total <= 0) {
+          return sendJSON(res, 400, { error: 'Cart is empty' });
+        }
+
+        const amount = Math.round(total * 100); // paise
+        const currency = process.env.RAZORPAY_CURRENCY || 'INR';
+        // Receipt must be max 40 chars - use timestamp only
+        const receipt = `order_${Date.now().toString().slice(-10)}`;
+
+        const order = await razorpayClient.orders.create({
+          amount,
+          currency,
+          receipt,
+          notes: {
+            shop_id: body.shop_id
+          }
+        });
+
+        return sendJSON(res, 200, {
+          id: order.id,
+          amount: order.amount,
+          currency: order.currency,
+          receipt: order.receipt
+        });
+      } catch (error) {
+        console.error('Error creating Razorpay order:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+
+    if (url === '/api/payments/razorpay/verify' && method === 'POST') {
+      try {
+        ensureRazorpayConfigured();
+        const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = body;
+
+        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+          return sendJSON(res, 400, { error: 'Missing payment verification fields' });
+        }
+
+        const expectedSignature = crypto
+          .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+          .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+          .digest('hex');
+
+        if (expectedSignature !== razorpay_signature) {
+          return sendJSON(res, 400, { error: 'Invalid payment signature' });
+        }
+
+        return sendJSON(res, 200, { success: true });
+      } catch (error) {
+        console.error('Error verifying Razorpay payment:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+
+    // ============ VERIFICATION ENDPOINTS ============
+    
+    // Get all agencies with verification status
+    if (url === '/api/verification/agencies' && method === 'GET') {
+      console.log('DEBUG: Handling /api/verification/agencies request');
+      try {
+        console.log('DEBUG: Sending ScanCommand to DynamoDB table:', AGENCY_TABLE);
+        const result = await docClient.send(new ScanCommand({ TableName: AGENCY_TABLE }));
+        console.log('DEBUG: DynamoDB result received, items count:', result.Items?.length || 0);
+        return sendJSON(res, 200, result.Items || []);
+      } catch (error) {
+        console.error('ERROR fetching agencies:', error);
+        console.error('ERROR stack:', error.stack);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Get all shops with verification status
+    if (url === '/api/verification/shops' && method === 'GET') {
+      try {
+        const result = await docClient.send(new ScanCommand({ TableName: SHOP_TABLE }));
+        return sendJSON(res, 200, result.Items || []);
+      } catch (error) {
+        console.error('Error fetching shops:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Get verification status by email
+    if (url === '/api/verification/status' && method === 'GET') {
+      try {
+        const type = query.type;
+        const email = query.email;
+        const table = type === 'agency' ? AGENCY_TABLE : SHOP_TABLE;
+        
+        const result = await docClient.send(new ScanCommand({
+          TableName: table,
+          FilterExpression: "email = :email",
+          ExpressionAttributeValues: { ":email": email }
+        }));
+        
+        const item = result.Items?.[0];
+        if (!item) {
+          return sendJSON(res, 404, { error: 'Not found' });
+        }
+        
+        return sendJSON(res, 200, {
+          id: item.id,
+          verificationStatus: item.verificationStatus || 'pending',
+          drugLicenseUrl: item.drugLicenseUrl || '',
+          pharmacistCertificateUrl: item.pharmacistCertificateUrl || '',
+          panCardUrl: item.panCardUrl || ''
+        });
+      } catch (error) {
+        console.error('Error getting verification status:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Approve agency/shop
+    if (url === '/api/verification/approve' && method === 'POST') {
+      try {
+        const { type, id, adminEmail } = body;
+        const table = type === 'agency' ? AGENCY_TABLE : SHOP_TABLE;
+        
+        await docClient.send(new UpdateCommand({
+          TableName: table,
+          Key: { id },
+          UpdateExpression: "SET verificationStatus = :status, verifiedAt = :at, verifiedBy = :by",
+          ExpressionAttributeValues: {
+            ":status": "approved",
+            ":at": new Date().toISOString(),
+            ":by": adminEmail || "admin"
+          }
+        }));
+        
+        return sendJSON(res, 200, { success: true, message: 'Approved successfully' });
+      } catch (error) {
+        console.error('Error approving:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Reject agency/shop
+    if (url === '/api/verification/reject' && method === 'POST') {
+      try {
+        const { type, id } = body;
+        const table = type === 'agency' ? AGENCY_TABLE : SHOP_TABLE;
+        
+        await docClient.send(new UpdateCommand({
+          TableName: table,
+          Key: { id },
+          UpdateExpression: "SET verificationStatus = :status",
+          ExpressionAttributeValues: { ":status": "rejected" }
+        }));
+        
+        return sendJSON(res, 200, { success: true, message: 'Rejected successfully' });
+      } catch (error) {
+        console.error('Error rejecting:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Delete agency
+    if (url === '/api/verification/delete-agency' && method === 'POST') {
+      try {
+        const { id } = body;
+        const pool = await getPool();
+        
+        // Delete all orders related to this agency from RDS
+        await pool.execute('DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE agency_id = ?)', [id]);
+        await pool.execute('DELETE FROM orders WHERE agency_id = ?', [id]);
+        
+        // Delete all cart items from this agency
+        await pool.execute('DELETE FROM cart_items WHERE agency_id = ?', [id]);
+        
+        // Delete the agency from DynamoDB
+        await docClient.send(new DeleteCommand({
+          TableName: AGENCY_TABLE,
+          Key: { id }
+        }));
+        
+        console.log(`✅ Deleted agency ${id} and all related data (orders, cart items)`);
+        return sendJSON(res, 200, { success: true, message: 'Agency and all related data deleted successfully' });
+      } catch (error) {
+        console.error('Error deleting agency:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Delete shop
+    if (url === '/api/verification/delete-shop' && method === 'POST') {
+      try {
+        const { id } = body;
+        const pool = await getPool();
+        
+        // Delete all orders placed by this shop from RDS
+        await pool.execute('DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE shop_id = ?)', [id]);
+        await pool.execute('DELETE FROM orders WHERE shop_id = ?', [id]);
+        
+        // Delete cart and cart items for this shop
+        const [cartResult] = await pool.execute('SELECT id FROM carts WHERE shop_id = ?', [id]);
+        if (cartResult.length > 0) {
+          const cartId = cartResult[0].id;
+          await pool.execute('DELETE FROM cart_items WHERE cart_id = ?', [cartId]);
+          await pool.execute('DELETE FROM carts WHERE id = ?', [cartId]);
+        }
+        
+        // Delete the shop from DynamoDB
+        await docClient.send(new DeleteCommand({
+          TableName: SHOP_TABLE,
+          Key: { id }
+        }));
+        
+        console.log(`✅ Deleted shop ${id} and all related data (orders, cart)`);
+        return sendJSON(res, 200, { success: true, message: 'Shop and all related data deleted successfully' });
+      } catch (error) {
+        console.error('Error deleting shop:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // Update document URLs (also sets verification status to pending for new registrations)
+    if (url === '/api/verification/update-docs' && method === 'POST') {
+      try {
+        const { type, id, drugLicenseUrl, pharmacistCertificateUrl, panCardUrl, setVerificationStatus } = body;
+        const table = type === 'agency' ? AGENCY_TABLE : SHOP_TABLE;
+        
+        const updates = [];
+        const values = {};
+        
+        if (drugLicenseUrl !== undefined) {
+          updates.push("drugLicenseUrl = :dlu");
+          values[":dlu"] = drugLicenseUrl;
+        }
+        if (pharmacistCertificateUrl !== undefined) {
+          updates.push("pharmacistCertificateUrl = :pcu");
+          values[":pcu"] = pharmacistCertificateUrl;
+        }
+        if (panCardUrl !== undefined) {
+          updates.push("panCardUrl = :panUrl");
+          values[":panUrl"] = panCardUrl;
+        }
+        
+        // Also set verificationStatus to 'pending' for new registrations
+        if (setVerificationStatus) {
+          updates.push("verificationStatus = :vs");
+          values[":vs"] = "pending";
+        }
+        
+        if (updates.length > 0) {
+          await docClient.send(new UpdateCommand({
+            TableName: table,
+            Key: { id },
+            UpdateExpression: `SET ${updates.join(", ")}`,
+            ExpressionAttributeValues: values
+          }));
+        }
+        
+        return sendJSON(res, 200, { success: true });
+      } catch (error) {
+        console.error('Error updating docs:', error);
+        return sendJSON(res, 500, { error: error.message });
+      }
+    }
+    
+    // ============ END VERIFICATION ENDPOINTS ============
     
     if (url.match(/^\/api\/orders\/\d+\/status$/) && method === 'PUT') {
       const orderId = parseInt(url.split('/')[3]);
@@ -467,6 +790,8 @@ async function start() {
       console.log(`   GET    /api/orders/shop/:id    - Get shop orders`);
       console.log(`   GET    /api/orders/agency/:id  - Get agency orders`);
       console.log(`   PUT    /api/orders/:id/status  - Update order status\n`);
+      console.log(`   POST   /api/payments/razorpay/order  - Create payment order`);
+      console.log(`   POST   /api/payments/razorpay/verify - Verify payment signature\n`);
     });
   } catch (error) {
     console.error('Failed to start server:', error);

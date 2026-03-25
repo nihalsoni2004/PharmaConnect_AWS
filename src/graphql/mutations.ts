@@ -25,6 +25,12 @@ export const createAgency = /* GraphQL */ `mutation CreateAgency(
     gst
     drugLicense
     licenseValidity
+    drugLicenseUrl
+    pharmacistCertificateUrl
+    panCardUrl
+    verificationStatus
+    verifiedAt
+    verifiedBy
     userType
     medicines {
       nextToken
@@ -121,6 +127,12 @@ export const createShop = /* GraphQL */ `mutation CreateShop(
     gst
     drugLicense
     licenseValidity
+    drugLicenseUrl
+    pharmacistCertificateUrl
+    panCardUrl
+    verificationStatus
+    verifiedAt
+    verifiedBy
     userType
     orders {
       nextToken

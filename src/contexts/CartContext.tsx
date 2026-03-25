@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode, useMemo, useEffect, useCallback } from 'react';
 import { getCurrentUser } from 'aws-amplify/auth';
 import * as rdsService from '@/Services/rdsService';
+import * as razorpayService from '@/Services/razorpayService';
 import { toast } from 'sonner';
 
 export interface CartItem {
@@ -47,6 +48,12 @@ interface CartContextType {
   syncCart: () => Promise<void>;
 }
 
+interface RazorpayHandlerResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export const CartProvider = ({ children }: { children: ReactNode }) => {
@@ -63,19 +70,22 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
         // Get shop profile from localStorage (stored during login)
         const storedProfile = localStorage.getItem('shopProfile');
         const shopProfile = storedProfile ? JSON.parse(storedProfile) : null;
-        
-        setShopInfo({
+
+        const shopData = {
           id: user.userId,
-          shopName: shopProfile?.shopName || 'My Shop',
-          ownerName: shopProfile?.ownerName || user.username,
-          email: shopProfile?.email || user.signInDetails?.loginId || user.username,
-          phone: shopProfile?.phone,
-          address: shopProfile?.address,
-        });
+          shopName: shopProfile?.shopName || localStorage.getItem('shopName') || 'My Shop',
+          ownerName: shopProfile?.ownerName || localStorage.getItem('ownerName') || user.username || 'Customer',
+          email: shopProfile?.email || localStorage.getItem('shopEmail') || user.signInDetails?.loginId || user.username || '',
+          phone: shopProfile?.phone || localStorage.getItem('shopPhone') || '',
+          address: shopProfile?.address || localStorage.getItem('shopAddress') || '',
+        };
+
+        console.log('Shop info initialized:', shopData);
+        setShopInfo(shopData);
         return user.userId;
       }
     } catch (error) {
-      console.log('User not authenticated');
+      console.error('User not authenticated:', error);
     }
     return null;
   }, []);
@@ -97,8 +107,8 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
           brandName: item.brand_name,
           image: item.image_url || '',
           variant: item.variant || undefined,
-          price: item.price,
-          quantity: item.quantity,
+          price: Number(item.price),
+          quantity: Number(item.quantity),
           agencyId: item.agency_id,
           agencyName: item.agency_name,
         }));
@@ -217,40 +227,130 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const loadRazorpayScript = () => new Promise<boolean>((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+
   // Place orders - creates separate orders per agency in RDS
   const placeOrders = async (): Promise<boolean> => {
-    if (!shopInfo?.id || cartItems.length === 0) {
-      toast.error('Cannot place order');
+    console.log('placeOrders called with shopInfo:', shopInfo, 'cartItems count:', cartItems.length);
+    
+    if (!shopInfo?.id) {
+      console.error('Missing shopInfo:', shopInfo);
+      toast.error('Cannot place order - shop not identified');
+      return false;
+    }
+
+    if (cartItems.length === 0) {
+      toast.error('Cannot place order - cart is empty');
       return false;
     }
 
     setIsLoading(true);
     try {
-      const orders = await rdsService.createOrdersFromCart(
-        shopInfo.id,
-        shopInfo.shopName || 'Shop',
-        shopInfo.ownerName || 'Customer',
-        shopInfo.phone || null,
-        shopInfo.address || null
-      );
+      const razorpayKey = import.meta.env.VITE_RAZORPAY_KEY_ID;
+      console.log('🔧 DEBUG - Razorpay Key:', razorpayKey);
+      console.log('🔧 DEBUG - shopInfo:', shopInfo);
+      console.log('🔧 DEBUG - cartItems count:', cartItems.length);
+      
+      if (!razorpayKey) {
+        toast.error('Missing Razorpay key - check .env.local');
+        setIsLoading(false);
+        return false;
+      }
 
-      // Show success message for each order
-      orders.forEach((order) => {
-        toast.success(`Order #${order.id} placed with ${order.agency_name}`, {
-          description: `Total: ₹${order.total_amount.toLocaleString()}`,
-        });
+      const scriptLoaded = await loadRazorpayScript();
+      if (!scriptLoaded) {
+        toast.error('Failed to load Razorpay checkout');
+        setIsLoading(false);
+        return false;
+      }
+
+      const order = await razorpayService.createRazorpayOrder(shopInfo.id);
+
+      return await new Promise<boolean>((resolve) => {
+        const options = {
+          key: razorpayKey,
+          amount: order.amount,
+          currency: order.currency,
+          name: 'PharmaConnect',
+          description: 'Order payment',
+          order_id: order.id,
+          prefill: {
+            name: shopInfo.ownerName || 'Customer',
+            email: shopInfo.email || '',
+            contact: shopInfo.phone || ''
+          },
+          notes: {
+            shop_id: shopInfo.id
+          },
+          handler: async (response: RazorpayHandlerResponse) => {
+            try {
+              const verification = await razorpayService.verifyRazorpayPayment(response);
+              if (!verification.success) {
+                toast.error('Payment verification failed');
+                setIsLoading(false);
+                return resolve(false);
+              }
+
+              const orders = await rdsService.createOrdersFromCart(
+                shopInfo.id,
+                shopInfo.shopName || 'Shop',
+                shopInfo.ownerName || 'Customer',
+                shopInfo.phone || null,
+                shopInfo.address || null
+              );
+
+              orders.forEach((orderItem) => {
+                toast.success(`Order #${orderItem.id} placed with ${orderItem.agency_name}`, {
+                  description: `Total: ₹${orderItem.total_amount.toLocaleString()}`,
+                });
+              });
+
+              setCartItems([]);
+              setIsLoading(false);
+              return resolve(true);
+            } catch (error: any) {
+              console.error('Failed to complete order after payment:', error);
+              toast.error('Payment succeeded, but order creation failed', {
+                description: error.message,
+              });
+              setIsLoading(false);
+              return resolve(false);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              toast.error('Payment cancelled');
+              setIsLoading(false);
+              resolve(false);
+            }
+          },
+          theme: {
+            color: '#0f766e'
+          }
+        };
+
+        const razorpay = new window.Razorpay(options);
+        razorpay.open();
       });
-
-      setCartItems([]);
-      return true;
     } catch (error: any) {
       console.error('Failed to place orders:', error);
       toast.error('Failed to place orders', {
         description: error.message,
       });
-      return false;
-    } finally {
       setIsLoading(false);
+      return false;
     }
   };
 
@@ -262,7 +362,7 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
   // Group items by agency
   const itemsByAgency = useMemo(() => {
     const groups: Record<string, AgencyGroup> = {};
-    
+
     cartItems.forEach((item) => {
       if (!groups[item.agencyId]) {
         groups[item.agencyId] = {
@@ -275,7 +375,7 @@ export const CartProvider = ({ children }: { children: ReactNode }) => {
       groups[item.agencyId].items.push(item);
       groups[item.agencyId].subtotal += item.price * item.quantity;
     });
-    
+
     return Object.values(groups);
   }, [cartItems]);
 

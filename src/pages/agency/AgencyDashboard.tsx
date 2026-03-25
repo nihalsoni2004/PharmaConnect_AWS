@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
-import { Plus, Package, Edit, Trash2, Clock, CheckCircle, AlertCircle, ChevronDown } from "lucide-react";
+import { Plus, Package, Edit, Trash2, Clock, CheckCircle, AlertCircle, ChevronDown, BarChart3, User } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import {
   AlertDialog,
@@ -18,6 +18,8 @@ import { Loader2 } from "lucide-react";
 import { medicineService } from "@/Services/amplifyService";
 import { useToast } from "@/hooks/use-toast";
 import { getPublicUrl } from "@/Services/storage";
+import AgencyChatbot from "@/components/AgencyChatbot";
+import { AgencyCharts } from "@/components/AgencyCharts";
 
 interface Medicine {
   id: string;
@@ -246,14 +248,40 @@ const AgencyDashboard = () => {
 
       <main className="container mx-auto px-2 py-2">
         {/* Agency Header */}
-        <div className="text-center mb-5">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            {agencyProfile?.agencyName}
-          </h1>
-          <p className="text-sm text-gray-500">
-            Medicine Inventory • {medicines.length} Products Listed
-          </p>
+        <div className="mb-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="text-center flex-1">
+              <h1 className="text-3xl font-bold text-gray-900 mb-2">
+                {agencyProfile?.agencyName}
+              </h1>
+              <p className="text-sm text-gray-500">
+                Medicine Inventory • {medicines.length} Products Listed
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => navigate("/agency/profile")}
+                variant="outline"
+                size="lg"
+                title="View Profile"
+              >
+                <User className="h-5 w-5 mr-2" />
+                Profile
+              </Button>
+              <Button
+                onClick={() => navigate("/agency/analytics")}
+                className="bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white shadow-lg"
+                size="lg"
+              >
+                <BarChart3 className="h-5 w-5 mr-2" />
+                View Analytics
+              </Button>
+            </div>
+          </div>
         </div>
+
+        {/* Charts Section - Removed */}
+        {/* {agencyProfile?.id && <AgencyCharts agencyId={agencyProfile.id} />} */}
 
         {/* Error Alert */}
         {error && (
@@ -462,6 +490,7 @@ const AgencyDashboard = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <AgencyChatbot />
     </div>
   );
 };
